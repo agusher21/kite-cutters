@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#2f9df0" />
+    <meta name="description" content="Kite Cutters — four kites in a bright open sky. Dive to slice your rivals' strings before they slice yours. Last kite flying wins the round." />
+    <link rel="icon" href="data:," />
+    <title>Kite Cutters — Sky Duel</title>
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="game-canvas" aria-label="Playable Three.js game canvas"></canvas>
+
+      <section id="hud" class="hidden" aria-live="polite">
+        <div class="hud-left">
+          <div class="hud-metric"><span>Round</span><strong id="round-value">1 / 5</strong></div>
+          <div class="hud-metric"><span>Score</span><strong id="score-value">0</strong></div>
+          <div class="hud-metric"><span>Cuts</span><strong id="cuts-value">0</strong></div>
+          <div class="hud-metric"><span>Round time</span><strong id="time-value">0:00</strong></div>
+        </div>
+        <div class="hud-right">
+          <div class="hud-metric"><span>Wins</span><strong id="wins-value">🪁 0 — 0 🤖</strong></div>
+          <div class="hud-metric"><span>Wind</span><strong id="wind-value">→ 3 m/s</strong></div>
+          <div class="hud-metric"><span>String</span><div class="string-bar"><div id="string-fill"></div></div></div>
+        </div>
+        <div id="gust-warning" class="hidden">💨 GUST!</div>
+        <div id="status-line">Steer with the mouse — hold to dive, release to climb</div>
+        <button id="btn-mute" type="button" title="Mute (M)">🔊</button>
+      </section>
+
+      <div id="float-layer" aria-hidden="true"></div>
+      <div id="banner" class="hidden" aria-hidden="true"></div>
+      <div id="countdown" class="hidden" aria-hidden="true">3</div>
+
+      <div id="menu-overlay" class="overlay">
+        <div class="overlay-card">
+          <p class="kicker">OpenGame Game Jam #1 · Party, Social &amp; Sandbox</p>
+          <h1>KITE<br />CUTTERS</h1>
+          <p class="tagline">Four kites in a bright open sky. Dive to slice your rivals' strings before they slice yours — last kite flying wins the round.</p>
+          <button id="btn-start" type="button">▶ FLY!</button>
+          <p class="controls">Mouse — steer &nbsp;·&nbsp; Hold mouse / Space — dive &nbsp;·&nbsp; Release — climb on thermals &nbsp;·&nbsp; P — pause &nbsp;·&nbsp; M — mute</p>
+          <p class="goal">Best of 5 rounds. First to <strong>3 round wins</strong> takes the match. A slow graze frays a string — a fast dive <strong>cuts</strong> it.</p>
+          <div id="pattern-picker"></div>
+        </div>
+      </div>
+
+      <div id="results-overlay" class="overlay hidden">
+        <div class="overlay-card">
+          <div id="results-body"></div>
+        </div>
+      </div>
+
+      <div id="upgrade-overlay" class="overlay hidden">
+        <div class="overlay-card wide">
+          <div id="upgrade-body"></div>
+        </div>
+      </div>
+
+      <div id="pause-overlay" class="overlay hidden">
+        <div class="overlay-card">
+          <h2>PAUSED</h2>
+          <p class="results-sub">The wind waits. Press P to keep flying.</p>
+          <div class="results-actions">
+            <button id="btn-resume" type="button">RESUME</button>
+            <button id="btn-restart" type="button">RESTART MATCH</button>
+            <button id="btn-menu" type="button">MAIN MENU</button>
+          </div>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

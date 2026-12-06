@@ -1,0 +1,44 @@
+/// <reference types="vite/client" />
+
+interface KiteDebugState {
+  phase: string;
+  round: number;
+  wins: { player: number; bots: number[] };
+  score: number;
+  cuts: number;
+  roundTime: number;
+  gusting: boolean;
+  windSpeed: number;
+  player: {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    speed: number;
+    bank: number;
+    diving: boolean;
+    alive: boolean;
+    stringHealth: number;
+    cuts: number;
+  };
+  kites: { name: string; alive: boolean; x: number; y: number; z: number; speed: number }[];
+  calls: number;
+  triangles: number;
+  frame: number;
+}
+
+interface Window {
+  __kiteDebug?: {
+    state: () => KiteDebugState;
+    start: () => void;
+    autopilot: (on: boolean) => void;
+    invulnerable: (on: boolean) => void;
+    noCuts: (on: boolean) => void;
+    setTimeScale: (n: number) => void;
+    forceCut: () => { cut: boolean; victim: string | null };
+    endMatch: (playerWon: boolean) => void;
+    skipToUpgrade: () => void;
+    seed: (n: number) => void;
+  };
+  __THREE_GAME_DIAGNOSTICS__?: { frame: number; calls: number; triangles: number };
+}

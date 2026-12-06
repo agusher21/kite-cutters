@@ -1,0 +1,10 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+screenshots/
+artifacts/
+*.log
+.DS_Store
+.vercel
+.opengame/
