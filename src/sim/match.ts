@@ -11,6 +11,7 @@ import {
   emptyUpgrades,
   stepFalling,
   stepKite,
+  steerToward,
   STEP,
   type KiteInput,
   type KiteState,
@@ -100,6 +101,9 @@ export interface MatchState {
   matchWinnerId: number | null;
   playerPattern: string;
   gustWasOn: boolean;
+  /** scatter base heading, set at endRound: the losers' scatter
+   * headings fan out from it, 120° apart (see scatterBaseHeading). */
+  scatterBase: number;
   /** when true, the player kite is also driven by the bot brain (tests) */
   autopilot: boolean;
   /** test-only: when true the player kite cannot be cut or frayed (steering spec) */
@@ -152,6 +156,7 @@ export function createMatch(seed: number, playerPattern = 'rainbow'): MatchState
     matchWinnerId: null,
     playerPattern,
     gustWasOn: false,
+    scatterBase: 0,
     autopilot: false,
     invulnerablePlayer: false,
     cutsDisabled: false,
@@ -242,6 +247,27 @@ function endRound(s: MatchState, winnerId: number): void {
   s.events.push({ type: 'roundWin', winnerId });
   s.phase = 'roundEnd';
   s.phaseT = 2.5;
+  // Snap the losers onto their scatter headings NOW, at the moment the
+  // round ends (Toni, 7 Dec 2026, separation retry): at round end the
+  // losers are bunched on the winner, and steering toward a scatter
+  // heading takes ~1.8 s of the 2.5 s celebration to turn around (diving
+  // turn rate ~1.16 rad/s) — the dive-scatter never actually split them,
+  // and run 1 ended with two losers 0.5 m apart. With headings snapped,
+  // each loser flies its own direction from the first scatter step, so
+  // separation no longer depends on how the hunt left their headings.
+  // Headings fan out 120° apart from the direction winner -> arena
+  // centre, so the spread opens into open sky instead of into the wall
+  // the winner is pinned against (the hunt ends with everyone at the
+  // east wall). Dead (cut) kites are skipped — they fall, they do not
+  // scatter — and the numbering matches stepRoundSim's loser indices.
+  const winner = s.kites[winnerId];
+  s.scatterBase = Math.atan2(-winner.pos.z, -winner.pos.x);
+  let n = 0;
+  for (const k of s.kites) {
+    if (k === winner || !k.alive) continue;
+    k.heading = s.scatterBase + (n * Math.PI * 2) / 3;
+    n++;
+  }
 }
 
 function endMatch(s: MatchState, winnerId: number): void {
@@ -342,7 +368,7 @@ export function stepMatch(s: MatchState, playerInput: KiteInput, dt: number = ST
     }
     case 'roundEnd': {
       s.phaseT -= dt;
-      stepRoundSim(s, null, dt, false);
+      stepRoundSim(s, null, dt, false, true);
       if (s.phaseT <= 0) {
         const playerWonMatch = s.wins[0] >= WINS_TO_TAKE_MATCH;
         const botWonMatch = s.wins.some((w, i) => i > 0 && w >= WINS_TO_TAKE_MATCH);
@@ -366,16 +392,68 @@ export function stepMatch(s: MatchState, playerInput: KiteInput, dt: number = ST
   }
 }
 
+/** Round-end scatter (Toni, 7 Dec 2026): at "ROUND WON!" the four kites
+ * had converged on the winner while hunting, so their strings ran
+ * parallel through the winner's tip — the doubled look again, now at
+ * round end. During roundEnd the losers fly AWAY from the winner in
+ * three directions 120° apart instead of keep hunting it, so the
+ * celebration orbit shows four separate kites. The winner flies straight
+ * on (it is the centre of the orbit). Headings are snapped at endRound,
+ * so the losers are already on course when the scatter starts; the steer
+ * here only holds them there (e.g. after a wall bounce). */
+const SCATTER_SINKS = [2.5, 7.5, 12.5];
+
+function scatterInput(k: KiteState, winner: KiteState, loserIndex: number, base: number): KiteInput {
+  if (k === winner) return { steer: 0, dive: false };
+  // Scatter headings fan out from `base` (direction winner -> arena
+  // centre, set at endRound), not fixed world directions: the winner is
+  // usually pinned against a wall by the end of a round, so fixed
+  // directions can collapse onto one axis (everyone stays on the wall
+  // plane) and two losers can still share a sight line from the orbit
+  // camera. Base-relative directions spread the losers in x and z no
+  // matter which way the winner faces.
+  const heading = base + loserIndex * ((Math.PI * 2) / 3);
+  // Losers DIVE for the whole scatter (not just when above an altitude
+  // band): at cruise speed (10 m/s) the eastward wind (~5 m/s) exactly
+  // cancels the westward component of the 120°/240° headings, so a
+  // loser at its altitude target never moves and stays bunched on the
+  // winner. Diving (26 m/s) overcomes the wind — 8+ m/s west even
+  // against it — and the descent adds vertical separation. The dive
+  // stops below y=25 so nobody grounds during the celebration.
+  // Staggered sink rates (2.5 / 7.5 / 12.5 m/s): the losers start the
+  // scatter at the same altitude — all climbed to the ceiling during the
+  // hunt — so diving together at one rate created NO vertical separation
+  // (run 1: all three losers landed at exactly y=76.1). Different rates
+  // open ~12.5 m between adjacent losers over the 2.5 s scatter, so
+  // separation no longer depends on the dive alone, or on the horizontal
+  // flight at all.
+  return { steer: steerToward(k, heading), dive: k.pos.y > 25, sink: SCATTER_SINKS[loserIndex % 3] };
+}
+
 /** One round tick: move kites, verlet strings, test cuts, drop cut kites. */
-function stepRoundSim(s: MatchState, playerInput: KiteInput | null, dt: number, allowCuts: boolean): void {
+function stepRoundSim(s: MatchState, playerInput: KiteInput | null, dt: number, allowCuts: boolean, scatter = false): void {
   const world = { kites: s.kites, wind: s.wind, time: s.time };
+  const winner = s.roundWinnerId != null ? s.kites[s.roundWinnerId] : null;
+  // Loser indices (0,1,2 in id order, alive losers only) give each loser
+  // its own scatter direction and sink rate. The numbering must match
+  // endRound's heading snap exactly — both skip the winner and dead
+  // kites — or a loser steers toward a heading it was never snapped to.
+  const loserIndices = new Map<number, number>();
+  if (scatter && winner) {
+    let n = 0;
+    for (const k of s.kites) if (k !== winner && k.alive) loserIndices.set(k.id, n++);
+  }
   for (const k of s.kites) {
     if (!k.alive) {
       stepFalling(k, dt);
       continue;
     }
     const input =
-      k.isPlayer && playerInput && !s.autopilot ? playerInput : botInput(k, world, s.rng, dt);
+      scatter && winner
+        ? scatterInput(k, winner, loserIndices.get(k.id) ?? 0, s.scatterBase)
+        : k.isPlayer && playerInput && !s.autopilot
+          ? playerInput
+          : botInput(k, world, s.rng, dt);
     stepKite(k, input, s.wind, dt);
   }
   for (const k of s.kites) stepString(k, s.wind, dt);

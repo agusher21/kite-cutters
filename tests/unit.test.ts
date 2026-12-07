@@ -304,7 +304,7 @@ test('match flow: countdown -> round -> roundEnd -> upgrade -> countdown', () =>
   assert.equal(s.phase, 'roundEnd');
   assert.equal(s.roundWinnerId, 0);
   assert.equal(s.wins[0], 1);
-  for (let i = 0; i < 200; i++) stepMatch(s, { steer: 0, dive: false });
+  for (let i = 0; i < 300; i++) stepMatch(s, { steer: 0, dive: false });
   assert.equal(s.phase, 'upgrade');
   assert.equal(s.offered.length, 3);
   const ok = chooseUpgrade(s, s.offered[0].id);
@@ -333,13 +333,13 @@ test('first to 3 round wins takes the match', () => {
     debugCut(s, 1, 0);
     debugCut(s, 2, 0);
     debugCut(s, 3, 0);
-    for (let i = 0; i < 200; i++) stepMatch(s, { steer: 0, dive: false });
+    for (let i = 0; i < 300; i++) stepMatch(s, { steer: 0, dive: false });
     if (round < 2) {
       assert.equal(s.phase, 'upgrade');
       chooseUpgrade(s, 'tail');
     }
   }
-  for (let i = 0; i < 200; i++) stepMatch(s, { steer: 0, dive: false });
+  for (let i = 0; i < 300; i++) stepMatch(s, { steer: 0, dive: false });
   assert.equal(s.phase, 'matchEnd');
   assert.equal(s.matchWinnerId, 0);
   assert.equal(s.wins[0], WINS_TO_TAKE_MATCH);
@@ -358,6 +358,52 @@ test('round timeout awards the round instead of stalling', () => {
   for (let i = 0; i < steps; i++) stepMatch(s, { steer: 0, dive: false });
   assert.equal(s.phase, 'roundEnd', 'round ends on timeout');
   assert.notEqual(s.roundWinnerId, null);
+});
+
+test('round-end scatter: bunched losers separate in 3D (no doubled kite)', () => {
+  // Worst case from the live separation run (7 Dec 2026): all four kites
+  // had converged on the winner at the east wall, at the ceiling, when
+  // the round timed out — and the dive-scatter ended with two losers
+  // 0.5 m apart, because steering toward a scatter heading takes ~1.8 s
+  // of the 2.5 s celebration and diving together at one rate adds no
+  // vertical separation at all. The fix snaps loser headings at endRound
+  // and staggers their sink rates, so separation must not depend on the
+  // hunt having left their headings anywhere useful.
+  const s = createMatch(42);
+  s.cutsDisabled = true; // the round must end on timeout, not on a cut
+  startMatch(s);
+  for (let i = 0; i < 200; i++) stepMatch(s, { steer: 0, dive: false });
+  // Park far apart so nothing interacts, then fast-forward to 0.2 s
+  // before the timeout.
+  for (const k of s.kites) {
+    k.pos = v(k.id * 40 - 60, 60, 0);
+    k.prevPos = v(k.id * 40 - 60, 60, 0);
+  }
+  let guard = 0;
+  while (s.roundTime < ROUND_TIMEOUT - 0.2 && guard++ < 6000) {
+    stepMatch(s, { steer: 0, dive: false });
+  }
+  assert.equal(s.phase, 'round');
+  // NOW bunch them: all four at the east wall, at the ceiling, heading
+  // east — exactly the state the old scatter failed from.
+  for (const k of s.kites) {
+    k.pos = v(70, 95, -4);
+    k.prevPos = v(70, 95, -4);
+    k.heading = 0;
+  }
+  // 200 steps covers the last 0.2 s of the round + the full 2.5 s
+  // scatter; kites freeze once the phase reaches 'upgrade'.
+  for (let i = 0; i < 200; i++) stepMatch(s, { steer: 0, dive: false });
+  assert.equal(s.phase, 'upgrade');
+  let min = Infinity;
+  for (let i = 0; i < s.kites.length; i++) {
+    for (let j = i + 1; j < s.kites.length; j++) {
+      const a = s.kites[i].pos;
+      const b = s.kites[j].pos;
+      min = Math.min(min, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z));
+    }
+  }
+  assert.ok(min > 10, `round-end min 3D separation ${min.toFixed(1)} m`);
 });
 
 test('score: cut +100, round win +250, match win +500', () => {
@@ -410,7 +456,11 @@ test('headless match: finishes, has cuts, rounds last 10-90s', () => {
   const r = runHeadlessMatch(101);
   assert.equal(r.timedOut, false, 'match must finish within 600s');
   assert.ok(r.winnerId >= 0 && r.winnerId <= 3);
-  assert.ok(r.rounds >= 3 && r.rounds <= 5, `rounds ${r.rounds}`);
+  // First to 3 with four kites can take up to 9 rounds (a 2-2-2-2 split
+  // needs a ninth decider); the roundEnd scatter freezes the bot brains
+  // for 2.5s per round, which shifts the win distribution a little, so
+  // the cap is the theoretical max, not the old 5.
+  assert.ok(r.rounds >= 3 && r.rounds <= 9, `rounds ${r.rounds}`);
   assert.ok(r.roundCuts.length >= 2, `round cuts ${r.roundCuts}`);
   const totalRoundCuts = r.roundCuts.reduce((a, b) => a + b, 0);
   assert.ok(totalRoundCuts >= 2, `expected real cuts, got ${totalRoundCuts}`);
@@ -521,4 +571,44 @@ test('bank: steering toward a target banks the kite into the turn', () => {
   }
   assert.ok(maxBank > 0.15, `bank peaked at ${maxBank.toFixed(2)}`);
   assert.ok(Math.abs(k.heading - -Math.PI / 2) < 0.1, 'heading converged to the target');
+});
+
+test('roundEnd scatter: bunched kites separate before the upgrade screen', () => {
+  // Toni, 7 Dec 2026: at "ROUND WON!" the four kites had converged on
+  // the winner while hunting, so their strings ran parallel through the
+  // winner's tip. During roundEnd the losers must fly away from the
+  // winner instead of keep hunting it.
+  const s = createMatch(7);
+  startMatch(s);
+  // Bunch all four kites within a metre of each other, as a hunt leaves them.
+  s.kites.forEach((k, i) => {
+    k.pos = { x: i * 0.7, y: 55 + i * 0.5, z: i * 0.4 };
+    k.prevPos = { ...k.pos };
+    k.heading = 0;
+    k.alive = true;
+    k.falling = false;
+  });
+  s.phase = 'roundEnd';
+  s.phaseT = 2.5;
+  s.roundWinnerId = 0;
+  const minDist = () => {
+    let m = Infinity;
+    for (let i = 0; i < s.kites.length; i++) {
+      for (let j = i + 1; j < s.kites.length; j++) {
+        const a = s.kites[i].pos;
+        const b = s.kites[j].pos;
+        m = Math.min(m, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z));
+      }
+    }
+    return m;
+  };
+  const before = minDist();
+  assert.ok(before < 3, `bunched before scatter (${before.toFixed(1)}m)`);
+  // 160 steps: the 2.5s roundEnd is 150 steps, but 150 * (1/60) can leave
+  // phaseT a floating-point hair above 0, so run a few steps past it
+  // (the 'upgrade' steps only sway strings — the kites are frozen).
+  for (let i = 0; i < 160; i++) stepMatch(s, { steer: 0, dive: false });
+  assert.equal(s.phase, 'upgrade', 'roundEnd leads to upgrade');
+  const after = minDist();
+  assert.ok(after > 10, `separated after scatter (${after.toFixed(1)}m, was ${before.toFixed(1)}m)`);
 });

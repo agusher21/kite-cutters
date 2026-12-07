@@ -27,6 +27,10 @@ export interface KiteInput {
   steer: number;
   /** hold to dive: fast, hard to turn, descending */
   dive: boolean;
+  /** descent rate while diving (m/s); default 7.5. The round-end
+   * scatter staggers this per loser so the kites separate vertically
+   * even if their horizontal flight converges (Toni, 7 Dec 2026). */
+  sink?: number;
 }
 
 export type BotTier = 'breezy' | 'gusty' | 'storm';
@@ -79,6 +83,10 @@ export function kiteTunables(k: KiteState): {
   cutRadius: number;
   cutMinSpeed: number;
   thermalMult: number;
+  /** How much of the wind pushes this kite: the player kite is less
+   * wind-blown than the bots, so it can hold its line against a gust
+   * instead of being carried off it (Toni, 7 Dec 2026). */
+  windFactor: number;
 } {
   const u = k.upgrades;
   return {
@@ -88,6 +96,7 @@ export function kiteTunables(k: KiteState): {
     cutRadius: (1.15 + u.razor * 0.25) * (1 + k.botBoost * 0.5),
     cutMinSpeed: Math.max(9, 15 - u.razor * 2),
     thermalMult: 1 + u.thermal * 0.35,
+    windFactor: k.isPlayer ? 0.6 : 1.0,
   };
 }
 
@@ -165,15 +174,16 @@ export function stepKite(k: KiteState, input: KiteInput, wind: WindState, dt: nu
 
   // Vertical: dive descends fast; climb rises gently, faster in a thermal.
   const lift = thermalLiftAt(wind, k.pos.x, k.pos.z) * t.thermalMult;
-  const vy = k.diving ? -7.5 : 2.0 + lift * 6.0;
+  const vy = k.diving ? -(input.sink ?? 7.5) : 2.0 + lift * 6.0;
   k.pos.y += vy * dt;
 
-  // Horizontal: forward flight + wind push (gust shield softens gusts).
+  // Horizontal: forward flight + wind push (gust shield softens gusts;
+  // the player kite is less wind-blown than the bots, see windFactor).
   const gustScale = k.upgrades.shield > 0 ? 1 - 0.35 * Math.min(k.upgrades.shield, 2) : 1;
   const fx = Math.cos(k.heading);
   const fz = Math.sin(k.heading);
-  k.pos.x += fx * k.speed * dt + wind.wx * gustScale * dt;
-  k.pos.z += fz * k.speed * dt + wind.wz * gustScale * dt;
+  k.pos.x += fx * k.speed * dt + wind.wx * gustScale * t.windFactor * dt;
+  k.pos.z += fz * k.speed * dt + wind.wz * gustScale * t.windFactor * dt;
 
   // Arena bounds: bounce off the walls, clamp altitude.
   if (k.pos.x > ARENA.x) {
