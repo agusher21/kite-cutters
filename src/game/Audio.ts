@@ -13,6 +13,16 @@ export class KiteAudio {
   private windGain: Tone.Gain | null = null;
   private whistle: Tone.Oscillator | null = null;
   private whistleGain: Tone.Gain | null = null;
+  /** Bird-chirp scheduler: true once the loop is armed (unlock). */
+  private birdsOn = false;
+
+  isReady(): boolean {
+    return this.ready;
+  }
+
+  birdsActive(): boolean {
+    return this.birdsOn;
+  }
 
   async unlock(): Promise<void> {
     if (this.ready) return;
@@ -33,9 +43,67 @@ export class KiteAudio {
       this.whistle.start();
 
       this.ready = true;
+      this.startBirds();
     } catch {
       // Audio must never break the game.
       this.ready = false;
+    }
+  }
+
+  /** Ambient bird chirps (Toni, 7 Dec 2026: backsound angin + burung).
+   * Fully procedural: a short sine phrase of 2–4 notes, random pitch
+   * (2.6–4.4 kHz), random pan, quiet (-24 dB, well below the SFX), every
+   * 2.5–8 s. No audio files, no paid APIs. Runs in menu and rounds alike
+   * once audio is unlocked; the mute button silences it with everything
+   * else (Tone.Destination.mute). */
+  private startBirds(): void {
+    if (this.birdsOn) return;
+    this.birdsOn = true;
+    const schedule = () => {
+      setTimeout(() => {
+        this.chirp();
+        schedule();
+      }, 2500 + Math.random() * 5500);
+    };
+    setTimeout(() => {
+      this.chirp();
+      schedule();
+    }, 1200 + Math.random() * 1800);
+  }
+
+  private chirp(): void {
+    if (!this.ready) return;
+    try {
+      const synth = new Tone.Synth({
+        oscillator: { type: 'sine' },
+        envelope: { attack: 0.005, decay: 0.08, sustain: 0, release: 0.05 },
+        volume: -24,
+      });
+      const panner = new Tone.Panner((Math.random() * 2 - 1) * 0.6);
+      synth.connect(panner);
+      panner.toDestination();
+      const base = 2600 + Math.random() * 1800;
+      const notes = 2 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < notes; i++) {
+        const f = base * (1 + (Math.random() * 0.3 - 0.15) + i * 0.06);
+        setTimeout(() => {
+          try {
+            synth.triggerAttackRelease(Math.max(1800, Math.min(5200, f)), 0.07);
+          } catch {
+            /* ignore */
+          }
+        }, i * 110);
+      }
+      setTimeout(() => {
+        try {
+          synth.dispose();
+          panner.dispose();
+        } catch {
+          /* ignore */
+        }
+      }, notes * 110 + 400);
+    } catch {
+      /* ignore */
     }
   }
 
@@ -52,11 +120,13 @@ export class KiteAudio {
     return this.muted;
   }
 
-  /** Continuous wind bed: louder + brighter with speed and gusts. */
+  /** Continuous wind bed: louder + brighter with speed and gusts.
+   * Base 0.035 so the sky always has an audible wind presence (Toni,
+   * 7 Dec 2026: backsound angin) — the old 0.015 floor was inaudible. */
   setWind(speedNorm: number, gust: number): void {
     if (!this.ready || !this.windGain || !this.windFilter) return;
     try {
-      const target = 0.015 + 0.11 * speedNorm + 0.05 * gust;
+      const target = 0.035 + 0.11 * speedNorm + 0.05 * gust;
       this.windGain.gain.rampTo(target, 0.25);
       this.windFilter.frequency.rampTo(320 + 1100 * speedNorm + 500 * gust, 0.3);
     } catch {

@@ -16,6 +16,46 @@ function hexToColor(hex: string): THREE.Color {
   return new THREE.Color(hex);
 }
 
+/** Mix a hex colour toward white in sRGB space (0 = pure colour,
+ * 1 = white). THREE.Color.lerp works in LINEAR space, which washes dark
+ * colours out far more than the factor suggests — a 0.15 lerp turned
+ * Bayu's near-black #23272e into mid-grey #717274, closer to Angin's
+ * green than to its own black. sRGB mixing keeps the tint honest. */
+function lightenHex(hex: string, t: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (shift: number) => {
+    const c = (n >> shift) & 255;
+    return Math.round(c + t * (255 - c));
+  };
+  const v = (ch(16) << 16) | (ch(8) << 8) | ch(0);
+  return '#' + v.toString(16).padStart(6, '0');
+}
+
+/** Gold "★ YOU" pill drawn on canvas — marks the player's kite so it can
+ * never be mistaken for a bot, whatever the colours do (Toni, 7 Dec 2026:
+ * once the kites double up he can't tell which one he controls). */
+function makeYouTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 80;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#ffd166';
+  ctx.strokeStyle = '#7a4a00';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 244, 68, 34);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#3a2503';
+  ctx.font = 'bold 40px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('★ YOU', 128, 42);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function makeDiamondGeometry(top: string, bottom: string): THREE.BufferGeometry {
   // Diamond in local XY: nose +Y, tail -Y, wings ±X.
   const positions = new Float32Array([
@@ -44,6 +84,14 @@ export class KiteView {
   private sail = new THREE.Group();
   private tailPieces: THREE.Mesh[] = [];
   private stringMat: LineMaterial;
+  /** True when this view carries the gold "★ YOU" marker (player only). */
+  readonly hasYouMarker: boolean;
+  /** The string line's colour as a hex string — the distinctness spec
+   *  reads it through the debug hook to prove every string is saturated
+   *  with its own kite's colour. */
+  get stringColorHex(): string {
+    return '#' + this.stringMat.color.getHexString();
+  }
   /** The single interleaved buffer backing the string line. It is written
    *  in place every frame — LineGeometry.setPositions() allocates a fresh
    *  InstancedInterleavedBuffer (and a fresh GPU buffer) on EVERY call,
@@ -55,7 +103,12 @@ export class KiteView {
   private tilt = 0.7;
 
   constructor(kite: KiteState) {
-    const sailMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    // Sail in TRUE colours: MeshBasicMaterial, unlit. The Lambert sail
+    // darkened saturated colours under ACES (Bayu's lime #84cc16 rendered
+    // as a second dark green next to Angin's teal-green — the Round 2
+    // doubling). Unlit vertex colours read exactly as the hex says, at
+    // any sun angle. Spars stay Lambert (thin, shading is fine there).
+    const sailMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const diamond = new THREE.Mesh(makeDiamondGeometry(kite.colors[0], kite.colors[1]), sailMat);
     const sparMat = new THREE.MeshLambertMaterial({ color: 0x5a3a22 });
     const spine = new THREE.Mesh(new THREE.BoxGeometry(0.07, 2.3, 0.07), sparMat);
@@ -80,19 +133,33 @@ export class KiteView {
     lineGeo.setPositions(new Array(STRING_POINTS * 3).fill(0));
     const startAttr = lineGeo.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute;
     this.stringData = startAttr.data as THREE.InstancedInterleavedBuffer;
-    // String tinted with the kite's own primary colour (lightened so it
-    // stays readable against the sky) — every kite's string traces back
-    // to its kite instead of all four sharing one white (Toni, 7 Dec 2026:
-    // "layangan dan tali punya gua sama musuh jadi doble").
-    const stringTint = hexToColor(kite.colors[0]).lerp(new THREE.Color(0xffffff), 0.55);
+    // String in the kite's OWN colour, barely lightened (0.15 toward
+    // white, mixed in sRGB space — see lightenHex) : the 0.55 lerp was
+    // invisible in play, and a linear-space lerp washed Bayu's black to
+    // mid-grey. Thicker + fully opaque as well, so the colour survives
+    // against bright sky and green ground alike.
+    const stringTint = hexToColor(lightenHex(kite.colors[0], 0.15));
     this.stringMat = new LineMaterial({
       color: stringTint,
-      linewidth: 2.5,
+      linewidth: 3.5,
       transparent: true,
-      opacity: 0.9,
+      opacity: 1,
     });
     this.stringLine = new Line2(lineGeo, this.stringMat);
     this.stringLine.frustumCulled = false;
+
+    // Gold "★ YOU" marker above the player's kite — a sprite, so it
+    // always faces the camera. No colour change can ever make the player
+    // kite ambiguous again.
+    this.hasYouMarker = kite.isPlayer;
+    if (kite.isPlayer) {
+      const marker = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: makeYouTexture(), transparent: true, depthWrite: false }),
+      );
+      marker.scale.set(3.6, 1.125, 1);
+      marker.position.set(0, 2.3, 0);
+      this.group.add(marker);
+    }
 
     // Flyer on the ground at the anchor.
     const bodyMat = new THREE.MeshLambertMaterial({ color: kite.colors[0] });

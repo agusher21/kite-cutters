@@ -50,7 +50,13 @@ export const WINS_TO_TAKE_MATCH = 3;
 export const ROUND_TIMEOUT = 75;
 
 export const BOT_DEFS = [
-  { name: 'Bayu', tier: 'breezy' as const, colors: ['#84cc16', '#ecfccb'] as [string, string] },
+  // Bayu is BLACK/WHITE on purpose: his first lime (#84cc16) rendered as a
+  // second dark green next to Angin's teal-green under Lambert + ACES, so
+  // the two bots still read as one doubled kite (Toni, 7 Dec 2026, Round 2).
+  // An achromatic pair can never clash with any hue — no player pattern
+  // (red/gold, salmon/white, gold/red, blue, dark-blue/purple) and no bot
+  // (green, purple/pink) shares it.
+  { name: 'Bayu', tier: 'breezy' as const, colors: ['#23272e', '#f8fafc'] as [string, string] },
   { name: 'Angin', tier: 'gusty' as const, colors: ['#2ec27e', '#bfe9ff'] as [string, string] },
   { name: 'Langit', tier: 'storm' as const, colors: ['#7c5cff', '#ff8ad8'] as [string, string] },
 ];

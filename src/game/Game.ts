@@ -448,9 +448,18 @@ export class Game {
 
   private updateAudio(): void {
     const p = this.match.kites[0];
-    const inRound = this.match.phase === 'round' || this.match.phase === 'countdown';
-    if (!inRound || this.paused) {
+    if (this.paused) {
       this.audio.setWind(0, 0);
+      this.audio.setWhistle(false, 0);
+      return;
+    }
+    const inRound = this.match.phase === 'round' || this.match.phase === 'countdown';
+    if (!inRound) {
+      // Menu / roundEnd / upgrade / matchEnd: the sky still has wind.
+      // Drive the bed from the ambient wind speed (1.8–9 m/s) so the
+      // backsound never goes silent outside a round (Toni, 7 Dec 2026).
+      const ambient = THREE.MathUtils.clamp(this.match.wind.speed / 9, 0.25, 1);
+      this.audio.setWind(ambient, this.match.wind.gusting ? 1 : this.match.wind.gust);
       this.audio.setWhistle(false, 0);
       return;
     }
@@ -489,6 +498,7 @@ export class Game {
           kites: this.match.kites.map((k) => ({
             name: k.name,
             alive: k.alive,
+            colors: [...k.colors],
             x: k.pos.x,
             y: k.pos.y,
             z: k.pos.z,
@@ -552,6 +562,17 @@ export class Game {
         this.hud.buildPatternPicker(this.totalCuts, this.pattern, (id) => this.pickPattern(id));
         this.hud.showOverlay('menu');
       },
+      // Test-only: distinctness spec — the four string colours, whether
+      // the player kite carries the YOU marker, and the audio state.
+      stringColors: () => {
+        return this.kiteViews.map((v, i) => ({ name: this.match.kites[i].name, color: v.stringColorHex }));
+      },
+      hasPlayerMarker: () => this.kiteViews[0]?.hasYouMarker ?? false,
+      audioState: () => ({
+        ready: this.audio.isReady(),
+        birds: this.audio.birdsActive(),
+        muted: this.audio.isMuted(),
+      }),
       // Test-only: perf regression — stable ids for the four string
       // buffers. On the old code (setPositions per frame) these change on
       // every frame; on the fixed code they never change.

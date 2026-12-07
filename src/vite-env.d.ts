@@ -21,7 +21,7 @@ interface KiteDebugState {
     stringHealth: number;
     cuts: number;
   };
-  kites: { name: string; alive: boolean; x: number; y: number; z: number; speed: number }[];
+  kites: { name: string; alive: boolean; colors: [string, string]; x: number; y: number; z: number; speed: number }[];
   calls: number;
   triangles: number;
   frame: number;
@@ -40,6 +40,9 @@ interface Window {
     skipToUpgrade: () => void;
     seed: (n: number) => void;
     stringBufferIds: () => number[];
+    stringColors: () => { name: string; color: string }[];
+    hasPlayerMarker: () => boolean;
+    audioState: () => { ready: boolean; birds: boolean; muted: boolean };
   };
   __THREE_GAME_DIAGNOSTICS__?: { frame: number; calls: number; triangles: number };
 }
