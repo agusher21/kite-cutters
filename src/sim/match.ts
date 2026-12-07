@@ -4,7 +4,7 @@
 // exactly one STEP (1/60s); the Game loop owns the accumulator.
 
 import { createRng, pick, range, type Rng } from './rng.ts';
-import { v } from './vec.ts';
+import { v, type Vec3 } from './vec.ts';
 import { createWind, updateWind, type WindState } from './wind.ts';
 import {
   createKite,
@@ -69,6 +69,18 @@ export const PATTERNS = [
   { id: 'night', name: '🌙 Night Sky', colors: ['#2b2d6b', '#7c5cff'] as [string, string], unlockCuts: 25 },
 ];
 
+/** Kite picker: is this pattern unlocked for a player with `totalCuts` cuts? */
+export function isPatternUnlocked(id: string, totalCuts: number): boolean {
+  const def = PATTERNS.find((p) => p.id === id);
+  return !!def && totalCuts >= def.unlockCuts;
+}
+
+/** Kite picker guard (pure): a locked or unknown pattern can never be
+ * picked — the request is ignored and the current pattern stands. */
+export function resolvePatternPick(currentId: string, requestedId: string, totalCuts: number): string {
+  return isPatternUnlocked(requestedId, totalCuts) ? requestedId : currentId;
+}
+
 export interface MatchState {
   seed: number;
   rng: Rng;
@@ -96,15 +108,30 @@ export interface MatchState {
   cutsDisabled: boolean;
 }
 
+/** Round spawn spots (shared by createMatch + resetRoundPositions).
+ * Spread across the arena in BOTH axes so no two kites start aligned
+ * along the fixed camera's sight line (Toni, 7 Dec 2026: the four kites
+ * bunched up in projection at round starts/ends and read as one doubled
+ * kite). The bots start aimed west, like the original spawns, so the
+ * opening pace is unchanged — only their lateral positions are spread,
+ * so they approach from different directions instead of one line. The
+ * player starts west, heading east into the arena. */
+export const SPAWN_SPOTS: { pos: Vec3; heading: number }[] = [
+  { pos: v(-45, 55, 0), heading: 0 },
+  { pos: v(-10, 60, -30), heading: Math.PI },
+  { pos: v(0, 50, 30), heading: Math.PI },
+  { pos: v(20, 66, -8), heading: Math.PI },
+];
+
 export function createMatch(seed: number, playerPattern = 'rainbow'): MatchState {
   const rng = createRng(seed);
   const wind = createWind(rng);
   const pattern = PATTERNS.find((p) => p.id === playerPattern) ?? PATTERNS[0];
   const kites: KiteState[] = [
-    createKite(0, 'You', true, 'player', pattern.colors, pattern.id, v(-30, 55, 0), 0),
-    createKite(1, BOT_DEFS[0].name, false, BOT_DEFS[0].tier, BOT_DEFS[0].colors, 'bot', v(30, 62, -20), Math.PI),
-    createKite(2, BOT_DEFS[1].name, false, BOT_DEFS[1].tier, BOT_DEFS[1].colors, 'bot', v(25, 50, 20), Math.PI),
-    createKite(3, BOT_DEFS[2].name, false, BOT_DEFS[2].tier, BOT_DEFS[2].colors, 'bot', v(42, 66, 0), Math.PI),
+    createKite(0, 'You', true, 'player', pattern.colors, pattern.id, SPAWN_SPOTS[0].pos, SPAWN_SPOTS[0].heading),
+    createKite(1, BOT_DEFS[0].name, false, BOT_DEFS[0].tier, BOT_DEFS[0].colors, 'bot', SPAWN_SPOTS[1].pos, SPAWN_SPOTS[1].heading),
+    createKite(2, BOT_DEFS[1].name, false, BOT_DEFS[1].tier, BOT_DEFS[1].colors, 'bot', SPAWN_SPOTS[2].pos, SPAWN_SPOTS[2].heading),
+    createKite(3, BOT_DEFS[2].name, false, BOT_DEFS[2].tier, BOT_DEFS[2].colors, 'bot', SPAWN_SPOTS[3].pos, SPAWN_SPOTS[3].heading),
   ];
   return {
     seed,
@@ -132,12 +159,7 @@ export function createMatch(seed: number, playerPattern = 'rainbow'): MatchState
 }
 
 function resetRoundPositions(s: MatchState): void {
-  const spots = [
-    { pos: v(-30, 55, 0), heading: 0 },
-    { pos: v(30, 62, -20), heading: Math.PI },
-    { pos: v(25, 50, 20), heading: Math.PI },
-    { pos: v(42, 66, 0), heading: Math.PI },
-  ];
+  const spots = SPAWN_SPOTS;
   for (let i = 0; i < s.kites.length; i++) {
     const k = s.kites[i];
     const spot = spots[i];

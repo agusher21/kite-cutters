@@ -15,11 +15,14 @@ import {
   stepMatch,
   debugCut,
   PATTERNS,
+  isPatternUnlocked,
+  resolvePatternPick,
   STEP,
   type MatchState,
   type Phase,
 } from '../sim/match.ts';
 import type { UpgradeId } from '../sim/kite.ts';
+import { steerToward } from '../sim/kite.ts';
 import { World } from './World.ts';
 import { KiteView } from './Kites.ts';
 import { BurstPool } from './Particles.ts';
@@ -28,6 +31,14 @@ import { Hud } from './Hud.ts';
 
 const LS_CUTS = 'kite-cutters-total-cuts';
 const LS_PATTERN = 'kite-cutters-pattern';
+
+/** Fixed camera yaw (radians): the in-round camera always looks east
+ * (+x), so screen directions are world-stable — screen-left is north,
+ * screen-right is south, up-screen is east. The old chase cam yawed with
+ * the player kite, which let the bots bunch up behind it in projection
+ * (the doubling) and made "mouse left" a rotating target the kite could
+ * never hold. */
+const CAM_YAW = 0;
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -51,7 +62,13 @@ export class Game {
   private lastCountdown = -1;
   private hudTimer = 0;
   private steer = 0;
-  private steerTarget = 0;
+  /** Mouse position as a -1..1 offset from screen centre: the direction
+   * from the centre to the cursor is the heading the kite should fly
+   * (point-to-steer). Near the centre the kite holds its course. */
+  private mouseVec = { x: 0, y: 0 };
+  /** World heading the player kite is steering toward (recomputed from
+   * the mouse / arrow keys every fixed step). */
+  private targetHeading = 0;
   private diving = false;
   private spaceDiving = false;
   private mouseDiving = false;
@@ -81,7 +98,7 @@ export class Game {
 
     this.totalCuts = Number(localStorage.getItem(LS_CUTS) ?? 0) || 0;
     this.pattern = localStorage.getItem(LS_PATTERN) ?? 'rainbow';
-    if (!PATTERNS.some((p) => p.id === this.pattern)) this.pattern = 'rainbow';
+    if (!isPatternUnlocked(this.pattern, this.totalCuts)) this.pattern = 'rainbow';
 
     this.match = createMatch((Math.random() * 1e9) | 0, this.pattern);
     this.world.buildThermals(this.match.wind.thermals);
@@ -145,7 +162,10 @@ export class Game {
     window.addEventListener('keydown', unlock, { once: true });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      this.steerTarget = THREE.MathUtils.clamp((e.clientX / window.innerWidth) * 2 - 1, -1, 1);
+      this.mouseVec = {
+        x: THREE.MathUtils.clamp((e.clientX / window.innerWidth) * 2 - 1, -1, 1),
+        y: THREE.MathUtils.clamp((e.clientY / window.innerHeight) * 2 - 1, -1, 1),
+      };
     });
     this.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -232,7 +252,11 @@ export class Game {
   }
 
   private pickPattern(id: string): void {
-    this.pattern = id;
+    // A locked (or unknown) pattern can never be picked — the guard lives
+    // here, not only in the disabled picker buttons (Toni, 7 Dec 2026).
+    const next = resolvePatternPick(this.pattern, id, this.totalCuts);
+    if (next !== id) return;
+    this.pattern = next;
     localStorage.setItem(LS_PATTERN, id);
     const def = PATTERNS.find((p) => p.id === id);
     if (def) {
@@ -296,21 +320,44 @@ export class Game {
 
   // ------------------------------------------------------------------ loop
 
-  private playerInput(): { steer: number; dive: boolean } {
-    // Arrow keys / A-D override the mouse steer while held.
-    let target = this.steerTarget;
-    if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) target = -1;
-    if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) target = 1;
-    return { steer: target, dive: this.diving };
+  /** Point-to-steer (Toni, 7 Dec 2026: "kalau sudah doble layangan ga
+   * bisa ke kiri atau kanan"). The old input was a TURN RATE: holding the
+   * mouse left spun the kite in circles (3+ full turns in 8s) while the
+   * wind blew it back right — the kite could never hold a leftward line.
+   * Now the mouse is a compass in the fixed camera's frame: the direction
+   * from screen centre to the cursor is the heading the kite flies, so
+   * holding the mouse left holds a northward heading and the kite flies
+   * left and stays left. Near the centre the kite holds its course.
+   * Arrow keys give the same absolute directions. Recomputed every fixed
+   * step from the LIVE heading, so the kite converges and holds instead
+   * of overshooting. */
+  private computeRawSteer(): number {
+    const p = this.match.kites[0];
+    let vx = this.mouseVec.x;
+    let vy = this.mouseVec.y;
+    // Arrow keys override the mouse with an absolute direction.
+    const ax =
+      (this.keys.has('ArrowRight') || this.keys.has('KeyD') ? 1 : 0) -
+      (this.keys.has('ArrowLeft') || this.keys.has('KeyA') ? 1 : 0);
+    const ay =
+      (this.keys.has('ArrowDown') || this.keys.has('KeyS') ? 1 : 0) -
+      (this.keys.has('ArrowUp') || this.keys.has('KeyW') ? 1 : 0);
+    if (ax !== 0 || ay !== 0) {
+      vx = ax;
+      vy = ay;
+    }
+    if (Math.hypot(vx, vy) < 0.15) {
+      this.targetHeading = p.heading; // dead zone: hold course
+    } else {
+      this.targetHeading = CAM_YAW + Math.atan2(vx, -vy);
+    }
+    return steerToward(p, this.targetHeading);
   }
 
   private tick(): void {
     const dtReal = Math.min(this.clock.getDelta(), 0.5);
     this.elapsed += dtReal;
     this.frame += 1;
-
-    // Smooth the mouse steer toward its target.
-    this.steer += (this.playerInput().steer - this.steer) * Math.min(1, dtReal * 10);
 
     // Slow-mo: 0.3x sim speed for ~1.1s of real time after a cut.
     if (this.slowmoT > 0) this.slowmoT -= dtReal;
@@ -320,6 +367,13 @@ export class Game {
       this.acc += dtReal * this.timeScale * slowmo;
       let steps = 0;
       while (this.acc >= STEP && steps < 600) {
+        // Steering is recomputed EVERY fixed step from the live heading:
+        // steerToward depends on the current heading, and on SwiftShader
+        // one rendered frame can span ~10s of game time — a steer frozen
+        // for a whole frame would overshoot the target heading and
+        // oscillate instead of holding it.
+        const raw = this.computeRawSteer();
+        this.steer += (raw - this.steer) * Math.min(1, STEP * 10);
         const input = { steer: this.steer, dive: this.diving };
         stepMatch(this.match, input, STEP);
         this.acc -= STEP;
@@ -344,7 +398,8 @@ export class Game {
     }
 
     // Visuals follow sim state (render decoupled from fixed steps).
-    this.world.update(dtReal, this.elapsed, this.match.wind);
+    // The camera position lets clouds fade before they wash out the view.
+    this.world.update(dtReal, this.elapsed, this.match.wind, this.camera.position);
     for (let i = 0; i < this.match.kites.length; i++) {
       this.kiteViews[i].update(this.match.kites[i], this.elapsed);
     }
@@ -431,18 +486,20 @@ export class Game {
       this.camera.lookAt(this.lookTarget);
       return;
     }
-    // Chase cam behind the player kite.
+    // Fixed east-looking camera: it follows the player kite's POSITION
+    // but never yaws with it. Screen directions are world-stable (left =
+    // north, right = south, up-screen = east), which is what makes
+    // point-to-steer hold a line — and the bots can never bunch up behind
+    // the player in projection the way the chase cam let them.
     const p = this.match.kites[0];
-    const fx = Math.cos(p.heading);
-    const fz = Math.sin(p.heading);
-    this.desiredCam.set(p.pos.x - fx * 13.5, p.pos.y + 3.4, p.pos.z - fz * 13.5);
+    this.desiredCam.set(p.pos.x - 13.5, p.pos.y + 3.4, p.pos.z);
     this.camera.position.lerp(this.desiredCam, 1 - Math.exp(-dtReal * 3.5));
     if (this.shakeT > 0) {
       this.shakeT -= dtReal;
       this.camera.position.x += (Math.random() - 0.5) * this.shakeT * 1.4;
       this.camera.position.y += (Math.random() - 0.5) * this.shakeT * 1.4;
     }
-    this.lookTarget.set(p.pos.x + fx * 10, p.pos.y + 1.2, p.pos.z + fz * 10);
+    this.lookTarget.set(p.pos.x + 10, p.pos.y + 1.2, p.pos.z);
     this.camera.lookAt(this.lookTarget);
   }
 
@@ -573,6 +630,45 @@ export class Game {
         birds: this.audio.birdsActive(),
         muted: this.audio.isMuted(),
       }),
+      audioProbe: () => this.audio.probe(),
+      // Test-only: round-3 — reproduce the doubled/clustered state. The
+      // three bots are teleported along the fixed camera's sight line
+      // (east of the player, nearly the same screen position), strings
+      // converged, so the test can steer OUT of the doubled state.
+      cluster: () => {
+        const p = this.match.kites[0];
+        const offsets = [
+          { x: 8, y: 2, z: 0 },
+          { x: 18, y: -2, z: 1 },
+          { x: 30, y: 3, z: -1 },
+        ];
+        this.match.kites.forEach((k, i) => {
+          if (k.isPlayer) return;
+          const o = offsets[i - 1];
+          k.pos = { x: p.pos.x + o.x, y: p.pos.y + o.y, z: p.pos.z + o.z };
+          k.prevPos = { ...k.pos };
+          k.heading = p.heading;
+          k.speed = 10;
+          k.alive = true;
+          k.falling = false;
+          k.grounded = false;
+          k.stringHealth = 100;
+          k.anchor = { x: k.pos.x, y: 0, z: k.pos.z };
+          for (let j = 0; j < k.stringPts.length; j++) {
+            const t = j / (k.stringPts.length - 1);
+            k.stringPts[j] = { x: k.pos.x, y: k.pos.y * t, z: k.pos.z };
+            k.stringPrev[j] = { ...k.stringPts[j] };
+          }
+        });
+      },
+      // Test-only: round-3 — each kite's screen position (0..1) under the
+      // live camera, for the separation assertions.
+      screenPositions: () => {
+        return this.match.kites.map((k) => {
+          const v = this.projectToScreen(k.pos.x, k.pos.y, k.pos.z);
+          return { name: k.name, x: v.x, y: v.y };
+        });
+      },
       // Test-only: perf regression — stable ids for the four string
       // buffers. On the old code (setPositions per frame) these change on
       // every frame; on the fixed code they never change.

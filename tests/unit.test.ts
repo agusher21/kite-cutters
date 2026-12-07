@@ -12,6 +12,7 @@ import {
   kiteTunables,
   stepKite,
   stepFalling,
+  steerToward,
   ARENA,
 } from '../src/sim/kite.ts';
 import { stepString, testCuts, stringMid } from '../src/sim/string.ts';
@@ -25,6 +26,9 @@ import {
   debugCut,
   BOT_DEFS,
   PATTERNS,
+  isPatternUnlocked,
+  resolvePatternPick,
+  SPAWN_SPOTS,
   UPGRADE_DEFS,
   WINS_TO_TAKE_MATCH,
   ROUND_TIMEOUT,
@@ -55,6 +59,34 @@ test('bot colours are distinct from every player pattern and each other', () => 
     const keys = m.kites.map((k) => pair(k.colors));
     assert.equal(new Set(keys).size, 4, `duplicate kite colours with pattern ${pattern.id}`);
   }
+});
+
+// --- kite picker (Toni, 7 Dec 2026: "Choose your kite" must be a real
+// chooser — a locked pattern can never be picked) ---
+
+test('picker: isPatternUnlocked honours the cut thresholds', () => {
+  assert.equal(isPatternUnlocked('rainbow', 0), true);
+  assert.equal(isPatternUnlocked('coral', 2), false);
+  assert.equal(isPatternUnlocked('coral', 3), true);
+  assert.equal(isPatternUnlocked('sunburst', 7), false);
+  assert.equal(isPatternUnlocked('sunburst', 8), true);
+  assert.equal(isPatternUnlocked('ocean', 14), false);
+  assert.equal(isPatternUnlocked('ocean', 15), true);
+  assert.equal(isPatternUnlocked('night', 24), false);
+  assert.equal(isPatternUnlocked('night', 25), true);
+  assert.equal(isPatternUnlocked('nope', 999), false);
+});
+
+test('picker: resolvePatternPick rejects locked and unknown patterns', () => {
+  // Locked request: the current pattern stands.
+  assert.equal(resolvePatternPick('rainbow', 'ocean', 0), 'rainbow');
+  assert.equal(resolvePatternPick('rainbow', 'night', 14), 'rainbow');
+  assert.equal(resolvePatternPick('coral', 'night', 20), 'coral');
+  // Unlocked request: the new pattern wins.
+  assert.equal(resolvePatternPick('rainbow', 'ocean', 15), 'ocean');
+  assert.equal(resolvePatternPick('rainbow', 'coral', 3), 'coral');
+  // Unknown id: current stands.
+  assert.equal(resolvePatternPick('rainbow', 'nope', 999), 'rainbow');
 });
 
 // --- vec: segment-segment distance ---
@@ -394,4 +426,99 @@ test('headless match is deterministic for the same seed', () => {
 
 test('emptyUpgrades starts at zero everywhere', () => {
   assert.deepEqual(emptyUpgrades(), { razor: 0, shield: 0, tail: 0, thermal: 0 });
+});
+
+// --- round-3: wins counter, wind factor, spawn spread, bank ---
+
+test('wins counter: cut win, all-bot-cut win, timeout win all increment', () => {
+  // Toni, 7 Dec 2026: a live playtest showed wins stuck at 1-1 after
+  // Angin took round 3 — this scripted 3-round match proves the counter
+  // itself is correct (cut, sweep, timeout) and the HUD value with it.
+  const s = createMatch(42);
+  startMatch(s);
+  const stepUntil = (phase: string) => {
+    let n = 0;
+    while (s.phase !== phase && n++ < 20000) stepMatch(s, { steer: 0, dive: false });
+    assert.equal(s.phase, phase, `never reached ${phase}`);
+  };
+  stepUntil('round');
+  assert.ok(debugCut(s, 0, 2), 'Angin cuts the player in R1');
+  stepUntil('upgrade');
+  assert.equal(s.roundWinnerId, 2);
+  assert.deepEqual(s.wins, [0, 0, 1, 0]);
+  assert.ok(chooseUpgrade(s, 'razor'));
+  stepUntil('round');
+  for (const id of [1, 2, 3]) assert.ok(debugCut(s, id, 0), `player cuts bot ${id} in R2`);
+  stepUntil('upgrade');
+  assert.equal(s.roundWinnerId, 0);
+  assert.deepEqual(s.wins, [1, 0, 1, 0]);
+  assert.ok(chooseUpgrade(s, 'tail'));
+  stepUntil('round');
+  s.cutsDisabled = true;
+  s.kites[2].cutsThisRound = 3;
+  s.kites[0].cutsThisRound = 1;
+  stepUntil('upgrade');
+  assert.equal(s.roundWinnerId, 2, 'timeout goes to the cuts leader');
+  assert.deepEqual(s.wins, [1, 0, 2, 0]);
+  assert.equal(Math.max(...s.wins.slice(1)), 2, 'HUD bots value');
+});
+
+test('player kite is less wind-blown than the bots (windFactor 0.6)', () => {
+  const mk = (isPlayer: boolean) =>
+    createKite(
+      isPlayer ? 0 : 1,
+      isPlayer ? 'You' : 'Bayu',
+      isPlayer,
+      isPlayer ? 'player' : 'breezy',
+      ['#ff6b5e', '#ffd166'],
+      'bot',
+      v(0, 50, 0),
+      -Math.PI / 2,
+    );
+  assert.equal(kiteTunables(mk(true)).windFactor, 0.6);
+  assert.equal(kiteTunables(mk(false)).windFactor, 1.0);
+  // Same heading (north), same 5 m/s east wind, 1s of flight: the player
+  // drifts east ~3 m, the bot ~5 m; northward progress is identical.
+  const wind = { time: 0, baseDir: 0, baseSpeed: 5, gustPeriod: 8, gust: 0, gusting: false, wx: 5, wz: 0, speed: 5, thermals: [] };
+  const p = mk(true);
+  const b = mk(false);
+  for (let i = 0; i < 60; i++) {
+    stepKite(p, { steer: 0, dive: false }, wind, STEP);
+    stepKite(b, { steer: 0, dive: false }, wind, STEP);
+  }
+  assert.ok(Math.abs(p.pos.x - 3) < 0.6, `player east drift ${p.pos.x.toFixed(2)} (want ~3)`);
+  assert.ok(Math.abs(b.pos.x - 5) < 0.6, `bot east drift ${b.pos.x.toFixed(2)} (want ~5)`);
+  assert.ok(Math.abs(p.pos.z - b.pos.z) < 0.5, 'same northward progress');
+});
+
+test('spawn spots are spread in both axes (no round-start bunching)', () => {
+  assert.equal(SPAWN_SPOTS.length, 4);
+  for (let i = 0; i < SPAWN_SPOTS.length; i++) {
+    for (let j = i + 1; j < SPAWN_SPOTS.length; j++) {
+      const a = SPAWN_SPOTS[i].pos;
+      const b = SPAWN_SPOTS[j].pos;
+      const d = Math.hypot(a.x - b.x, a.z - b.z);
+      assert.ok(d > 25, `spots ${i} and ${j} only ${d.toFixed(1)}m apart`);
+    }
+  }
+  // And a fresh match actually puts the kites on those spots.
+  const s = createMatch(99);
+  s.kites.forEach((k, i) => {
+    assert.equal(k.pos.x, SPAWN_SPOTS[i].pos.x);
+    assert.equal(k.pos.z, SPAWN_SPOTS[i].pos.z);
+  });
+});
+
+test('bank: steering toward a target banks the kite into the turn', () => {
+  const k = createKite(0, 'You', true, 'player', ['#ff6b5e', '#ffd166'], 'rainbow', v(0, 50, 0), 0);
+  const wind = { time: 0, baseDir: 0, baseSpeed: 2, gustPeriod: 8, gust: 0, gusting: false, wx: 2, wz: 0, speed: 2, thermals: [] };
+  let maxBank = 0;
+  for (let i = 0; i < 120; i++) {
+    const steer = steerToward(k, -Math.PI / 2);
+    stepKite(k, { steer, dive: false }, wind, STEP);
+    maxBank = Math.max(maxBank, Math.abs(k.bank));
+    if (Math.abs(k.heading - -Math.PI / 2) < 0.05) break;
+  }
+  assert.ok(maxBank > 0.15, `bank peaked at ${maxBank.toFixed(2)}`);
+  assert.ok(Math.abs(k.heading - -Math.PI / 2) < 0.1, 'heading converged to the target');
 });

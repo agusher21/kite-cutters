@@ -2,7 +2,7 @@
 // buttons, banners and upgrade cards live here (readable, genre-specific,
 // no stat-card dashboard).
 
-import { PATTERNS, UPGRADE_DEFS, type MatchState, type UpgradeDef } from '../sim/match.ts';
+import { PATTERNS, UPGRADE_DEFS, isPatternUnlocked, type MatchState, type UpgradeDef } from '../sim/match.ts';
 
 export interface HudSnapshot {
   round: number;
@@ -117,16 +117,28 @@ export class Hud {
     onPick: (id: string) => void,
   ): void {
     const wrap = el('pattern-picker');
-    wrap.innerHTML = '<div class="picker-label">Your kite</div>';
+    wrap.innerHTML = '<div class="picker-label">Choose your kite</div>';
     const row = document.createElement('div');
     row.className = 'pattern-row';
     for (const p of PATTERNS) {
-      const unlocked = totalCuts >= p.unlockCuts;
+      const unlocked = isPatternUnlocked(p.id, totalCuts);
+      const selected = p.id === selectedId;
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = `pattern-btn${p.id === selectedId ? ' selected' : ''}${unlocked ? '' : ' locked'}`;
-      b.textContent = unlocked ? p.name : `🔒 ${p.name} (${p.unlockCuts} cuts)`;
+      b.className = `pattern-btn${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}`;
+      // Two-tone diamond swatch so the player sees the kite's colours
+      // before picking — no more choosing blind.
+      const sub = selected
+        ? '✓ Selected'
+        : unlocked
+          ? 'Tap to fly this kite'
+          : `🔒 Unlock at ${p.unlockCuts} cuts`;
+      b.innerHTML =
+        `<span class="pattern-swatch" style="background: linear-gradient(135deg, ${p.colors[0]} 50%, ${p.colors[1]} 50%)" aria-hidden="true"></span>` +
+        `<span class="pattern-name">${p.name}</span>` +
+        `<span class="pattern-sub">${sub}</span>`;
       b.disabled = !unlocked;
+      b.setAttribute('aria-pressed', String(selected));
       b.addEventListener('click', () => onPick(p.id));
       row.appendChild(b);
     }
