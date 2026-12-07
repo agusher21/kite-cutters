@@ -480,7 +480,12 @@ export class Game {
     if (phase === 'roundEnd' || phase === 'matchEnd' || phase === 'upgrade') {
       const winner = this.match.kites[this.match.roundWinnerId ?? 0] ?? this.match.kites[0];
       const a = this.elapsed * 0.25;
-      this.desiredCam.set(winner.pos.x + Math.cos(a) * 26, winner.pos.y + 9, winner.pos.z + Math.sin(a) * 26);
+      // Wide celebration orbit (radius 45, was 26): the round-end scatter
+      // puts the losers ~40 m from the winner, so a tight orbit left two
+      // of them on one sight line and they read as one doubled kite. From
+      // 45 m out the whole scatter fits in frame and the losers stay
+      // separated in projection from every orbit angle.
+      this.desiredCam.set(winner.pos.x + Math.cos(a) * 45, winner.pos.y + 14, winner.pos.z + Math.sin(a) * 45);
       this.camera.position.lerp(this.desiredCam, 1 - Math.exp(-dtReal * 2.5));
       this.lookTarget.set(winner.pos.x, winner.pos.y, winner.pos.z);
       this.camera.lookAt(this.lookTarget);

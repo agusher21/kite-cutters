@@ -15,6 +15,10 @@ export class KiteAudio {
   private whistleGain: Tone.Gain | null = null;
   /** Bird-chirp scheduler: true once the loop is armed (unlock). */
   private birdsOn = false;
+  /** Chirps actually fired (test probe counts them). */
+  private chirpCount = 0;
+  /** Tap analyser for the audio probe (created lazily). */
+  private probeAnalyser: AnalyserNode | null = null;
 
   isReady(): boolean {
     return this.ready;
@@ -94,6 +98,7 @@ export class KiteAudio {
           }
         }, i * 110);
       }
+      this.chirpCount += 1;
       setTimeout(() => {
         try {
           synth.dispose();
@@ -118,6 +123,53 @@ export class KiteAudio {
 
   isMuted(): boolean {
     return this.muted;
+  }
+
+  /** Test probe: is the output graph actually producing signal? Returns
+   * the AudioContext state, the wind-bed gain, how many bird chirps have
+   * fired, and the RMS of the live output (via a tap AnalyserNode on the
+   * master destination). Headless Chrome still renders the graph, so a
+   * non-zero RMS proves the backsound is genuinely audible, not just
+   * scheduled. A probe failure never breaks the game (rms stays -1). */
+  probe(): {
+    contextState: string;
+    ready: boolean;
+    birds: boolean;
+    muted: boolean;
+    windGain: number;
+    chirps: number;
+    rms: number;
+  } {
+    const out = {
+      contextState: 'unknown',
+      ready: this.ready,
+      birds: this.birdsOn,
+      muted: this.muted,
+      windGain: this.windGain?.gain.value ?? 0,
+      chirps: this.chirpCount,
+      rms: -1,
+    };
+    try {
+      const ctx = Tone.getContext();
+      out.contextState = ctx.state;
+      if (!this.probeAnalyser) {
+        const raw = (ctx as unknown as { rawContext?: AudioContext }).rawContext ?? (ctx as unknown as AudioContext);
+        this.probeAnalyser = raw.createAnalyser();
+        this.probeAnalyser.fftSize = 2048;
+        Tone.getDestination().connect(this.probeAnalyser);
+      }
+      const buf = new Uint8Array(this.probeAnalyser.fftSize);
+      this.probeAnalyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      out.rms = Math.sqrt(sum / buf.length);
+    } catch {
+      /* ignore — rms stays -1 */
+    }
+    return out;
   }
 
   /** Continuous wind bed: louder + brighter with speed and gusts.

@@ -141,7 +141,9 @@ export class KiteView {
     const stringTint = hexToColor(lightenHex(kite.colors[0], 0.15));
     this.stringMat = new LineMaterial({
       color: stringTint,
-      linewidth: 3.5,
+      linewidth: 1.0, // was 1.5 (2.0, 2.5, 3.0, 3.5 in round-2); Toni asked
+      // for thinner still (7 Dec 2026, "benang nya bre lebih tipis") —
+      // must stay clearly traceable per kite (see tests/distinct.spec.ts).
       transparent: true,
       opacity: 1,
     });

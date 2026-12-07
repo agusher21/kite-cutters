@@ -43,6 +43,17 @@ interface Window {
     stringColors: () => { name: string; color: string }[];
     hasPlayerMarker: () => boolean;
     audioState: () => { ready: boolean; birds: boolean; muted: boolean };
+    audioProbe: () => {
+      contextState: string;
+      ready: boolean;
+      birds: boolean;
+      muted: boolean;
+      windGain: number;
+      chirps: number;
+      rms: number;
+    };
+    cluster: () => void;
+    screenPositions: () => { name: string; x: number; y: number }[];
   };
   __THREE_GAME_DIAGNOSTICS__?: { frame: number; calls: number; triangles: number };
 }

@@ -26,9 +26,17 @@ test('string GPU buffers stay stable across a sustained session', async ({ page 
   await page.evaluate(() => window.__kiteDebug?.autopilot(true));
   await page.evaluate(() => window.__kiteDebug?.setTimeScale(20));
   await page.keyboard.press('Enter');
+  // The round at 20x can end within a few real seconds (autopilot player
+  // cut early, or the 2.5s roundEnd phase passing inside one frame), so
+  // a poll for exactly 'round' misses it when a CDP sample lands late.
+  // The buffer check is phase-agnostic — it only needs the game running
+  // and frames rendering — so accept any phase past the countdown.
   await expect
     .poll(async () => page.evaluate(() => window.__kiteDebug?.state().phase), { timeout: 60000 })
-    .toBe('round');
+    .not.toBe('menu');
+  await expect
+    .poll(async () => page.evaluate(() => window.__kiteDebug?.state().phase), { timeout: 60000 })
+    .not.toBe('countdown');
 
   const ids = () => page.evaluate(() => window.__kiteDebug?.stringBufferIds());
   const first = await ids();

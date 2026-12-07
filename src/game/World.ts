@@ -42,6 +42,8 @@ function makeGroundTexture(): THREE.CanvasTexture {
 
 interface Cloud {
   mesh: THREE.Mesh;
+  /** per-cloud material: the fade below needs one opacity per cloud */
+  mat: THREE.MeshLambertMaterial;
   speed: number;
   /** per-cloud phase for the slow bob + breathing (shape stays alive) */
   phase: number;
@@ -211,7 +213,6 @@ export class World {
     const puff = new THREE.SphereGeometry(1, 10, 8);
     // Bright white, lifted by a blue-grey emissive so the shaded side never
     // reads grey against the clear sky — clouds must stay bright.
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x9db8cc, emissiveIntensity: 0.4 });
     for (let i = 0; i < 14; i++) {
       const parts: THREE.BufferGeometry[] = [];
       const puffs = 4 + Math.floor(Math.random() * 3);
@@ -225,11 +226,19 @@ export class World {
         parts.push(g);
       }
       const merged = mergeGeometries(parts);
+      // One material per cloud (transparent) so each can fade on its own
+      // when the camera gets close — see update().
+      const mat = new THREE.MeshLambertMaterial({
+        color: 0xffffff,
+        emissive: 0x9db8cc,
+        emissiveIntensity: 0.4,
+        transparent: true,
+      });
       const mesh = new THREE.Mesh(merged, mat);
       const baseY = 72 + Math.random() * 38;
       mesh.position.set((Math.random() - 0.5) * 360, baseY, (Math.random() - 0.5) * 280);
       this.scene.add(mesh);
-      this.clouds.push({ mesh, speed: 0.6 + Math.random() * 0.9, phase: Math.random() * Math.PI * 2, baseY });
+      this.clouds.push({ mesh, mat, speed: 0.6 + Math.random() * 0.9, phase: Math.random() * Math.PI * 2, baseY });
     }
   }
 
@@ -310,7 +319,7 @@ export class World {
     }
   }
 
-  update(dt: number, elapsed: number, wind: WindState): void {
+  update(dt: number, elapsed: number, wind: WindState, camPos?: THREE.Vector3): void {
     // Clouds are part of the living background (Toni: "langit cerah ada awan
     // yang bergerak"): they drift visibly with the wind across the clear
     // sky, bob gently, and breathe — slowly changing shape, never static,
@@ -321,6 +330,14 @@ export class World {
       c.mesh.position.y = c.baseY + Math.sin(elapsed * 0.25 + c.phase) * 1.2;
       const breathe = 1 + 0.035 * Math.sin(elapsed * 0.18 + c.phase * 1.7);
       c.mesh.scale.setScalar(breathe);
+      // A cloud that drifts onto the camera used to wash the whole screen
+      // pale green and hide the kite for seconds (Toni, 7 Dec 2026): fade
+      // it out as the camera closes in — invisible within 20 m of its
+      // centre, full opacity past 35 m.
+      if (camPos) {
+        const d = c.mesh.position.distanceTo(camPos);
+        c.mat.opacity = THREE.MathUtils.clamp((d - 20) / 15, 0, 1);
+      }
       if (c.mesh.position.x > 210) c.mesh.position.x = -210;
       if (c.mesh.position.x < -210) c.mesh.position.x = 210;
       if (c.mesh.position.z > 170) c.mesh.position.z = -170;
