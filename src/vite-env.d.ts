@@ -39,6 +39,7 @@ interface Window {
     endMatch: (playerWon: boolean) => void;
     skipToUpgrade: () => void;
     seed: (n: number) => void;
+    stringBufferIds: () => number[];
   };
   __THREE_GAME_DIAGNOSTICS__?: { frame: number; calls: number; triangles: number };
 }

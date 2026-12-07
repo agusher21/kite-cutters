@@ -44,6 +44,14 @@ export class KiteView {
   private sail = new THREE.Group();
   private tailPieces: THREE.Mesh[] = [];
   private stringMat: LineMaterial;
+  /** The single interleaved buffer backing the string line. It is written
+   *  in place every frame — LineGeometry.setPositions() allocates a fresh
+   *  InstancedInterleavedBuffer (and a fresh GPU buffer) on EVERY call,
+   *  which leaked one buffer per kite per frame and made the game heavier
+   *  the longer a session ran (Toni, 7 Dec 2026: "nge double lama kelamaan
+   *  kalau main"). This buffer's identity must stay stable for the life
+   *  of the view; the perf regression test asserts exactly that. */
+  private stringData: THREE.InstancedInterleavedBuffer;
   private tilt = 0.7;
 
   constructor(kite: KiteState) {
@@ -66,8 +74,12 @@ export class KiteView {
     }
 
     // String: fat line (Line2) so it stays readable against the sky.
+    // Allocate the interleaved buffer ONCE here; update() writes the live
+    // points into it in place (see the stringData note above).
     const lineGeo = new LineGeometry();
     lineGeo.setPositions(new Array(STRING_POINTS * 3).fill(0));
+    const startAttr = lineGeo.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute;
+    this.stringData = startAttr.data as THREE.InstancedInterleavedBuffer;
     this.stringMat = new LineMaterial({
       color: 0xfff6e0,
       linewidth: 2.5,
@@ -91,6 +103,17 @@ export class KiteView {
     this.group.traverse((o) => {
       o.frustumCulled = false;
     });
+  }
+
+  /** The buffer backing this kite's string line — stable for the life of
+   *  the view on the fixed code (one pre-allocated buffer written in
+   *  place). The perf regression test uses its identity to prove the
+   *  string no longer reallocates a GPU buffer every frame. Derived from
+   *  the geometry so it also reflects the old setPositions-per-frame
+   *  behaviour (a fresh buffer every frame) for the negative control. */
+  get stringBuffer(): THREE.InstancedInterleavedBuffer {
+    const attr = this.stringLine.geometry.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute;
+    return attr.data as THREE.InstancedInterleavedBuffer;
   }
 
   setSize(width: number, height: number): void {
@@ -123,11 +146,24 @@ export class KiteView {
     }
 
     // String from the sim's verlet particles; hidden while spiralling down.
+    // Written into the pre-allocated buffer in place (pairs layout: each
+    // segment is start xyz + end xyz, 6 floats). Never setPositions() here.
     this.stringLine.visible = !k.falling && k.alive;
     if (this.stringLine.visible) {
-      const arr: number[] = [];
-      for (const p of k.stringPts) arr.push(p.x, p.y, p.z);
-      this.stringLine.geometry.setPositions(arr);
+      const buf = this.stringData.array as Float32Array;
+      const pts = k.stringPts;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const o = i * 6;
+        buf[o] = a.x;
+        buf[o + 1] = a.y;
+        buf[o + 2] = a.z;
+        buf[o + 3] = b.x;
+        buf[o + 4] = b.y;
+        buf[o + 5] = b.z;
+      }
+      this.stringData.needsUpdate = true;
     }
 
     // Flyer runs under the kite (world coordinates — scene-level object).

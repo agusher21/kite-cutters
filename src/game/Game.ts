@@ -62,6 +62,11 @@ export class Game {
   private lookTarget = new THREE.Vector3();
   private desiredCam = new THREE.Vector3();
   private resultsShownFor: number | null = null;
+  /** Stable ids for the kite string buffers, for the perf regression test:
+   *  a new id is minted the first time a buffer object is seen, so the
+   *  test can tell whether the buffer identity churns across frames. */
+  private stringBufIds = new Map<object, number>();
+  private stringBufCounter = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -546,6 +551,20 @@ export class Game {
         this.lastPhase = 'menu';
         this.hud.buildPatternPicker(this.totalCuts, this.pattern, (id) => this.pickPattern(id));
         this.hud.showOverlay('menu');
+      },
+      // Test-only: perf regression — stable ids for the four string
+      // buffers. On the old code (setPositions per frame) these change on
+      // every frame; on the fixed code they never change.
+      stringBufferIds: () => {
+        return this.kiteViews.map((v) => {
+          const buf = v.stringBuffer;
+          let id = this.stringBufIds.get(buf);
+          if (id === undefined) {
+            id = ++this.stringBufCounter;
+            this.stringBufIds.set(buf, id);
+          }
+          return id;
+        });
       },
     };
   }
