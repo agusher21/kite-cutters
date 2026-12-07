@@ -107,12 +107,16 @@ export class KiteView {
     // darkened saturated colours under ACES (Bayu's lime #84cc16 rendered
     // as a second dark green next to Angin's teal-green — the Round 2
     // doubling). Unlit vertex colours read exactly as the hex says, at
-    // any sun angle. Spars stay Lambert (thin, shading is fine there).
+    // any sun angle. Spars are unlit mid-brown for the same reason: as
+    // Lambert #5a3a22 they shaded to near-black, and when the sail went
+    // edge-on while diving+banking only the spars showed — a black X
+    // across the kite (Toni, 7 Dec 2026, from Round 3 onward). Thin
+    // (0.045) and mid-brown they read as wooden spars in every pose.
     const sailMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const diamond = new THREE.Mesh(makeDiamondGeometry(kite.colors[0], kite.colors[1]), sailMat);
-    const sparMat = new THREE.MeshLambertMaterial({ color: 0x5a3a22 });
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.07, 2.3, 0.07), sparMat);
-    const cross = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.07, 0.07), sparMat);
+    const sparMat = new THREE.MeshBasicMaterial({ color: 0x8a6a42 });
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.045, 2.3, 0.045), sparMat);
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.045, 0.045), sparMat);
     this.sail.add(diamond, spine, cross);
     this.group.add(this.sail);
 
@@ -198,11 +202,26 @@ export class KiteView {
     const pos = k.pos;
     this.group.position.set(pos.x, pos.y, pos.z);
     // Yaw from heading; bank rolls into the turn (order YXZ: yaw, pitch, roll).
+    // Visual bank is damped to 0.65x the sim bank: at full sim bank
+    // (0.55) the sail plane swung edge-on to the fixed east-looking
+    // camera while diving, so the bright sail vanished and only the dark
+    // spars showed — a black X (Toni, 7 Dec 2026). 0.65x keeps a clear
+    // turn cue (max ~0.36 rad) while keeping the sail face readable.
+    // Sim bank is untouched (steering, tail swing still use k.bank).
     this.group.rotation.order = 'YXZ';
     this.group.rotation.y = Math.atan2(Math.cos(k.heading), Math.sin(k.heading));
-    this.group.rotation.z = k.bank;
+    this.group.rotation.z = k.bank * 0.65;
     // Sail tilt: diving flattens the diamond, climbing stands it up.
-    const targetTilt = k.diving ? 1.25 : k.falling ? 0.4 : 0.62;
+    // Dive tilt is capped at 0.85 (was 1.25): at 1.25 the flat diamond
+    // went edge-on to the fixed camera while banked, so the bright sail
+    // vanished and only the dark spine + cross spar showed — a black X
+    // across the kite with the red/yellow tail trailing (Toni, 7 Dec
+    // 2026, from Round 3 onward). The 0.85 cap alone was NOT enough:
+    // the banked-dive close-ups still showed the X, so the spars went
+    // thin + unlit mid-brown and the visual bank is damped (above).
+    // At 0.85 the diamond keeps a readable face while still visibly
+    // flattening into the dive.
+    const targetTilt = k.diving ? 0.85 : k.falling ? 0.4 : 0.62;
     this.tilt += (targetTilt - this.tilt) * 0.12;
     this.sail.rotation.x = this.tilt;
 

@@ -600,6 +600,18 @@ export class Game {
         const victim = this.match.kites[best.id];
         return { cut: ok, victim: ok ? victim.name : null };
       },
+      // Test-only: cut the PLAYER on demand so the falling-spiral visual
+      // can be captured deterministically. Waiting for a natural cut
+      // stalls: a bot usually dies first, the game sits on the upgrade
+      // screen, and alive never flips false (black-x spec, 7 Dec 2026).
+      // Like forceCut, debugCut bypasses invulnerable / cutsDisabled.
+      killPlayer: () => {
+        const p = this.match.kites[0];
+        if (!p.alive) return { cut: false };
+        const bot = this.match.kites.find((k) => !k.isPlayer && k.alive);
+        if (!bot) return { cut: false };
+        return { cut: debugCut(this.match, 0, bot.id) };
+      },
       endMatch: (playerWon: boolean) => {
         if (this.match.phase === 'menu') return;
         this.match.wins = playerWon ? [3, 0, 0, 0] : [0, 3, 0, 0];

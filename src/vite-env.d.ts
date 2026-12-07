@@ -36,6 +36,7 @@ interface Window {
     noCuts: (on: boolean) => void;
     setTimeScale: (n: number) => void;
     forceCut: () => { cut: boolean; victim: string | null };
+    killPlayer: () => { cut: boolean };
     endMatch: (playerWon: boolean) => void;
     skipToUpgrade: () => void;
     seed: (n: number) => void;
