@@ -80,8 +80,13 @@ export class KiteView {
     lineGeo.setPositions(new Array(STRING_POINTS * 3).fill(0));
     const startAttr = lineGeo.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute;
     this.stringData = startAttr.data as THREE.InstancedInterleavedBuffer;
+    // String tinted with the kite's own primary colour (lightened so it
+    // stays readable against the sky) — every kite's string traces back
+    // to its kite instead of all four sharing one white (Toni, 7 Dec 2026:
+    // "layangan dan tali punya gua sama musuh jadi doble").
+    const stringTint = hexToColor(kite.colors[0]).lerp(new THREE.Color(0xffffff), 0.55);
     this.stringMat = new LineMaterial({
-      color: 0xfff6e0,
+      color: stringTint,
       linewidth: 2.5,
       transparent: true,
       opacity: 0.9,

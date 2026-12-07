@@ -23,11 +23,39 @@ import {
   stepMatch,
   runHeadlessMatch,
   debugCut,
+  BOT_DEFS,
+  PATTERNS,
   UPGRADE_DEFS,
   WINS_TO_TAKE_MATCH,
   ROUND_TIMEOUT,
   STEP,
 } from '../src/sim/match.ts';
+
+// --- kite colours: no two kites may look identical (Toni, 7 Dec 2026:
+// Bayu wore the exact same red/gold as the player's Rainbow pattern, so
+// his kite and Bayu read as one kite doubled) ---
+
+test('bot colours are distinct from every player pattern and each other', () => {
+  const pair = (c: readonly [string, string]) => [...c].sort().join('|');
+  // Player patterns are alternatives for ONE kite, so they need not differ
+  // from each other (Sunburst is Rainbow with the panels swapped, by
+  // design) — but no BOT may share a pair with any pattern, or with
+  // another bot, or the two kites on screen read as one doubled kite.
+  const patternKeys = new Set(PATTERNS.map((p) => pair(p.colors)));
+  const seen = new Set<string>();
+  for (const b of BOT_DEFS) {
+    const key = pair(b.colors);
+    assert.ok(!patternKeys.has(key), `bot ${b.name} shares colours with a player pattern`);
+    assert.ok(!seen.has(key), `bot ${b.name} shares colours with another bot`);
+    seen.add(key);
+  }
+  // And in a real match, all four kites must differ, for every pattern.
+  for (const pattern of PATTERNS) {
+    const m = createMatch(1234, pattern.id);
+    const keys = m.kites.map((k) => pair(k.colors));
+    assert.equal(new Set(keys).size, 4, `duplicate kite colours with pattern ${pattern.id}`);
+  }
+});
 
 // --- vec: segment-segment distance ---
 

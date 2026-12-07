@@ -50,7 +50,7 @@ export const WINS_TO_TAKE_MATCH = 3;
 export const ROUND_TIMEOUT = 75;
 
 export const BOT_DEFS = [
-  { name: 'Bayu', tier: 'breezy' as const, colors: ['#ff6b5e', '#ffd166'] as [string, string] },
+  { name: 'Bayu', tier: 'breezy' as const, colors: ['#84cc16', '#ecfccb'] as [string, string] },
   { name: 'Angin', tier: 'gusty' as const, colors: ['#2ec27e', '#bfe9ff'] as [string, string] },
   { name: 'Langit', tier: 'storm' as const, colors: ['#7c5cff', '#ff8ad8'] as [string, string] },
 ];
